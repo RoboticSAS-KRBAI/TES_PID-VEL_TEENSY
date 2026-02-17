@@ -535,7 +535,7 @@ int32_t WitSetUartBaud(int32_t uiBaudIndex)
 	   p_WitDelaymsFunc(20);
 	}
 	else return WIT_HAL_EMPTY;
-	if(WitWriteReg(BAUD, uiBaudIndex) != WIT_HAL_OK)	return  WIT_HAL_ERROR;
+	if(WitWriteReg(BAUD_INDEX, uiBaudIndex) != WIT_HAL_OK)	return  WIT_HAL_ERROR;
 	return WIT_HAL_OK;
 }
 
@@ -554,7 +554,7 @@ int32_t WitSetCanBaud(int32_t uiBaudIndex)
 	   p_WitDelaymsFunc(20);
 	}
 	else return WIT_HAL_EMPTY;
-	if(WitWriteReg(BAUD, uiBaudIndex) != WIT_HAL_OK)	return  WIT_HAL_ERROR;
+	if(WitWriteReg(BAUD_INDEX, uiBaudIndex) != WIT_HAL_OK)	return  WIT_HAL_ERROR;
 	return WIT_HAL_OK;
 }
 

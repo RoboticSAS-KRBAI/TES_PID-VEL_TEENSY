@@ -7,8 +7,8 @@
 // const int thruster_pin[NUM_THRUSTERS] = {0,1,2,3,4,5,6,7};
 
 // const int PWM_NEUTRAL = 1500;
-// const int PWM_MIN = 1100;
-// const int PWM_MAX = 1900;
+// const int PWM_MIN = 1250;
+// const int PWM_MAX = 1750;
 // const float LOOP_DT = 0.02; // 50 Hz
 
 // #define DE_RE 20  // RS485 direction pin
@@ -18,7 +18,7 @@
 // ModbusMaster nodemod;
 
 // // PID variables
-// float kp = 0.8, ki = 0.0, kd = 0.1;
+// float kp = 4.0, ki = 0.0, kd = 0.0;
 // float setpoint = 0.0;
 // float measured_velocity = 0.0;
 
@@ -30,71 +30,97 @@
 // float yaw_previous = 0.0;
 // float yaw_rate = 0.0;
 
+// /* ===== MOVING AVERAGE (ADDED) ===== */
+// #define YAW_MA_WINDOW 50
+// float yaw_rate_buffer[YAW_MA_WINDOW] = {0};
+// int yaw_rate_idx = 0;
+// bool yaw_rate_full = false;
+// float yaw_rate_ma = 0.0;
+// /* ================================= */
+
 // unsigned long last_time = 0;
 // unsigned long last_compass_time = 0;
 // unsigned long last_print_time = 0;
-// const unsigned long COMPASS_INTERVAL = 20;  // tadi Baca compass tiap 50ms
-// const unsigned long PRINT_INTERVAL = 500;
+// const unsigned long COMPASS_INTERVAL = 10;
+// const unsigned long PRINT_INTERVAL = 10;
 
 // /* RS485 CALLBACKS */
 // void preTransmission() {
 //   digitalWrite(DE_RE, HIGH);
-//   delayMicroseconds(50);
+//   delayMicroseconds(10);
 // }
 
 // void postTransmission() {
-//   delayMicroseconds(50);
+//   delayMicroseconds(10);
 //   digitalWrite(DE_RE, LOW);
 // }
 
 // /* HELPER: Wrap angle difference */
 // float angleDifference(float current, float previous) {
 //   float diff = current - previous;
-  
-//   // Handle 360° wrap
-//   if (diff > 180.0) {
-//     diff -= 360.0;
-//   } else if (diff < -180.0) {
-//     diff += 360.0;
-//   }
-  
+//   if (diff > 180.0) diff -= 360.0;
+//   else if (diff < -180.0) diff += 360.0;
 //   return diff;
 // }
+
+// /* ===== MOVING AVERAGE FUNCTION (ADDED) ===== */
+// float updateYawRateMA(float new_rate)
+// {
+//   yaw_rate_buffer[yaw_rate_idx] = new_rate;
+//   yaw_rate_idx++;
+
+//   if (yaw_rate_idx >= YAW_MA_WINDOW) {
+//     yaw_rate_idx = 0;
+//     yaw_rate_full = true;
+//   }
+
+//   int count = yaw_rate_full ? YAW_MA_WINDOW : yaw_rate_idx;
+//   float sum = 0.0;
+
+//   for (int i = 0; i < count; i++) {
+//     sum += yaw_rate_buffer[i];
+//   }
+
+//   return sum / count;
+// }
+// /* ========================================== */
 
 // /* READ COMPASS & CALCULATE YAW RATE */
 // void updateCompass() {
 //   uint8_t result = nodemod.readHoldingRegisters(0xDE, 1);
-  
+
 //   if (result == nodemod.ku8MBSuccess) {
 //     int16_t raw = nodemod.getResponseBuffer(0);
-    
+
 //     yaw_previous = yaw_current;
-    
-//     yaw_current = raw / 10.0f;  // 0.1° per LSB
-//     yaw_current = -yaw_current; // Balik arah kalau perlu
-    
-//     // Normalize 0-360
+
+//     yaw_current = raw / 10.0f;
+//     yaw_current = -yaw_current;
+
 //     if (yaw_current < 0) yaw_current += 360.0f;
 //     if (yaw_current >= 360.0) yaw_current -= 360.0f;
-    
-//     // Calculate yaw rate (deg/s)
+
 //     unsigned long now = millis();
-//     float dt = (now - last_compass_time) / 1000.0; // detik
-    
-//     if (dt > 0.001 && last_compass_time > 0) { // Avoid first run
+//     float dt = (now - last_compass_time) / 1000.0;
+
+//     if (dt > 0.001 && last_compass_time > 0) {
 //       float delta_yaw = angleDifference(yaw_current, yaw_previous);
 //       yaw_rate = delta_yaw / dt;
-      
-//       // Filter outlier (jika lompatan terlalu besar, ignore)
+
+//       // Outlier rejection
 //       if (abs(yaw_rate) > 500.0) {
-//         yaw_rate = measured_velocity; // Keep previous value
+//         yaw_rate = measured_velocity;
 //       } else {
-//         // Low-pass filter
+//         // === MOVING AVERAGE ===
+//         yaw_rate_ma = updateYawRateMA(yaw_rate);
+
+//         // === LOW PASS FILTER (existing) ===
 //         const float alpha = 0.3;
-//         measured_velocity = alpha * yaw_rate + (1 - alpha) * measured_velocity;
+//         measured_velocity = alpha * yaw_rate_ma
+//                           + (1.0 - alpha) * measured_velocity;
 //       }
 //     }
-    
+
 //     last_compass_time = now;
 //   }
 // }
@@ -107,14 +133,10 @@
 //   float total;
 // };
 
+// float err = 0.0;
 // PIDOutput pid_update(float sp, float pv, int pwm_out)
 // {
-//   float err = sp - pv;
-  
-//   // Deadband
-//   if (abs(err) < 3.0) {
-//     err = 0.0;
-//   }
+//   err = sp - pv;
 
 //   if (pwm_out > PWM_MIN && pwm_out < PWM_MAX) {
 //     integral += err * LOOP_DT;
@@ -135,11 +157,14 @@
 
 // /* THRUSTER */
 // void applyYaw(int pwm) {
+//   // pwm = pwm +100;
+//   // Serial.print(pwm);
 //   thruster[0].writeMicroseconds(pwm);
 //   thruster[2].writeMicroseconds(pwm);
 //   thruster[1].writeMicroseconds(3000 - pwm);
 //   thruster[3].writeMicroseconds(3000 - pwm);
-//   for (int i = 4; i < 8; i++) thruster[i].writeMicroseconds(PWM_NEUTRAL);
+//   for (int i = 4; i < 8; i++)
+//     thruster[i].writeMicroseconds(PWM_NEUTRAL);
 // }
 
 // /* SERIAL */
@@ -154,11 +179,8 @@
 //     setpoint = 0.0;
 //     integral = 0.0;
 //     last_error = 0.0;
-    
-//     for (int i = 0; i < NUM_THRUSTERS; i++) {
+//     for (int i = 0; i < NUM_THRUSTERS; i++)
 //       thruster[i].writeMicroseconds(PWM_NEUTRAL);
-//     }
-    
 //     Serial.println("EMERGENCY STOP!");
 //     return;
 //   }
@@ -184,7 +206,6 @@
 //     Serial.print("KP: "); Serial.println(kp);
 //     Serial.print("KI: "); Serial.println(ki);
 //     Serial.print("KD: "); Serial.println(kd);
-//     Serial.println();
 //   }
 // }
 
@@ -192,36 +213,32 @@
 // void setup()
 // {
 //   Serial.begin(115200);
-//   Serial7.begin(9600, SERIAL_8N1);
+//   Serial7.begin(115200, SERIAL_8N1);
 //   delay(1000);
 
 //   Serial.println("=== PID Velocity (Yaw Rate from Compass) ===");
 
-//   // Init RS485
 //   pinMode(DE_RE, OUTPUT);
 //   digitalWrite(DE_RE, LOW);
-  
-//   nodemod.begin(0x00, Serial7);
+
+//   nodemod.begin(0x50, Serial7);
 //   nodemod.preTransmission(preTransmission);
 //   nodemod.postTransmission(postTransmission);
 
-//   // Init thrusters
 //   for (int i = 0; i < NUM_THRUSTERS; i++) {
 //     thruster[i].attach(thruster_pin[i]);
 //     thruster[i].writeMicroseconds(PWM_NEUTRAL);
 //   }
 
-//   // Test compass
 //   Serial.println("Testing compass...");
 //   delay(1000);
-  
+
 //   for (int i = 0; i < 5; i++) {
 //     uint8_t result = nodemod.readHoldingRegisters(0xDE, 1);
 //     if (result == nodemod.ku8MBSuccess) {
 //       int16_t raw = nodemod.getResponseBuffer(0);
-//       float test_yaw = raw / 10.0f;
 //       Serial.print("Compass yaw: ");
-//       Serial.println(test_yaw);
+//       Serial.println(raw / 10.0f);
 //     } else {
 //       Serial.println("Compass read FAILED!");
 //     }
@@ -231,9 +248,8 @@
 //   last_time = millis();
 //   last_compass_time = millis();
 //   last_print_time = millis();
-  
+
 //   Serial.println("\nReady!");
-//   Serial.println("Commands: sp <deg/s> | kp/ki/kd <val> | stop");
 // }
 
 // /* LOOP */
@@ -241,31 +257,26 @@
 // {
 //   parseSerial();
 
-//   // Update compass & yaw rate
 //   unsigned long now = millis();
 //   if ((now - last_compass_time) >= COMPASS_INTERVAL) {
 //     updateCompass();
 //   }
 
-//   // PID control loop
 //   if ((now - last_time) >= (LOOP_DT * 1000)) {
 //     last_time = now;
 
 //     PIDOutput pid = pid_update(setpoint, measured_velocity, PWM_NEUTRAL);
-//     float control = constrain(pid.total, -4.0, 4.0); //-3.0, 3.0
-
-//     int pwm = PWM_NEUTRAL + (control * 22); // control * 20
+//     int pwm = PWM_NEUTRAL + pid.total;
 //     pwm = constrain(pwm, PWM_MIN, PWM_MAX);
 
 //     applyYaw(pwm);
 
-//     // Print
 //     if ((now - last_print_time) >= PRINT_INTERVAL) {
 //       last_print_time = now;
-      
 //       Serial.print("Yaw: "); Serial.print(yaw_current, 1);
 //       Serial.print(" | Rate: "); Serial.print(measured_velocity, 2);
 //       Serial.print(" | SP: "); Serial.print(setpoint, 2);
+//       Serial.print(" | Err: "); Serial.print(err, 2);
 //       Serial.print(" | P: "); Serial.print(pid.p, 3);
 //       Serial.print(" | I: "); Serial.print(pid.i, 4);
 //       Serial.print(" | D: "); Serial.print(pid.d, 4);

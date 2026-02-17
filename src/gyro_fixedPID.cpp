@@ -247,9 +247,9 @@
 //     last_time = now;
 
 //     PIDOutput pid = pid_update(setpoint, measured_velocity, PWM_NEUTRAL);
-//     float control = constrain(pid.total, -3.0, 3.0); //-3.0, 3.0
+//     float control = pid.total;
 
-//     int pwm = PWM_NEUTRAL + (control * 22); //21 // control * 20
+//     int pwm = PWM_NEUTRAL + control;
 //     pwm = constrain(pwm, PWM_MIN, PWM_MAX);
 
 //     applyYaw(pwm);

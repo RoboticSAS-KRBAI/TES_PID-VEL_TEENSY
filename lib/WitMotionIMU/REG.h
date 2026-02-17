@@ -11,7 +11,7 @@ extern "C" {
 #define CALSW 		     0x01
 #define RSW 		       0x02
 #define RRATE		       0x03
-#define BAUD 		       0x04
+#define BAUD_INDEX 		       0x04
 #define AXOFFSET	     0x05
 #define AYOFFSET	     0x06
 #define AZOFFSET	     0x07

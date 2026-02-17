@@ -1,6 +1,7 @@
 // #include <Arduino.h>
 // #include <Servo.h>
-// #include <ModbusMaster.h>
+// #include <REG.h>
+// #include <wit_c_sdk.h>
 
 // /* CONFIG */
 // #define NUM_THRUSTERS 8
@@ -11,110 +12,89 @@
 // const int PWM_MAX = 1900;
 // const float LOOP_DT = 0.02; // 50 Hz
 
-// #define DE_RE 20  // RS485 direction pin
+// // HWT950TTL on Serial6
+// #define HWT_SERIAL Serial6
 
 // /* GLOBALS */
 // Servo thruster[NUM_THRUSTERS];
-// ModbusMaster nodemod;
 
-// // PID variables
-// float kp = 1.0, ki = 0.0, kd = 0.0;
+// // PID variables (TUNINGAN TIDAK DIUBAH)
+// float kp = 0.8, ki = 0.0, kd = 0.1;
 // float setpoint = 0.0;
 // float measured_velocity = 0.0;
 
 // float integral = 0.0;
 // float last_error = 0.0;
 
-// // Compass & yaw rate
-// float yaw_current = 0.0;
-// float yaw_previous = 0.0;
-// float yaw_rate = 0.0;
+// // GyroZ dari IMU
+// float gyroZ = 0.0;
 
 // unsigned long last_time = 0;
-// unsigned long last_compass_time = 0;
 // unsigned long last_print_time = 0;
-// const unsigned long COMPASS_INTERVAL = 10;  // tadi Baca compass tiap 50ms
-// const unsigned long PRINT_INTERVAL = 10;
+// const unsigned long PRINT_INTERVAL = 500;
 
-// /* RS485 CALLBACKS */
-// void preTransmission() {
-//   digitalWrite(DE_RE, HIGH);
-//   delayMicroseconds(10);
+// // WitMotion SDK flag
+// static volatile char s_cDataUpdate = 0;
+
+// // Baudrate scanning
+// static uint32_t c_uiBaud[2] = {9600, 115200};
+
+// /* ===== WITMOTION SDK CALLBACKS ===== */
+// static void SensorUartSend(uint8_t *p_data, uint32_t uiSize) {
+//   HWT_SERIAL.write(p_data, uiSize);
+//   HWT_SERIAL.flush();
 // }
 
-// void postTransmission() {
-//   delayMicroseconds(10);
-//   digitalWrite(DE_RE, LOW);
+// static void Delayms(uint16_t ucMs) {
+//   delay(ucMs);
 // }
 
-// /* HELPER: Wrap angle difference */
-// float angleDifference(float current, float previous) {
-//   float diff = current - previous;
-  
-//   // Handle 360° wrap
-//   if (diff > 180.0) {
-//     diff -= 360.0;
-//   } else if (diff < -180.0) {
-//     diff += 360.0;
-//   }
-  
-//   return diff;
+// static void SensorDataUpdata(uint32_t uiReg, uint32_t uiRegNum) {
+//   // Set flag ketika ada data gyro baru (register GZ = 0x39)
+//   s_cDataUpdate = 1;
 // }
 
-// /* READ COMPASS & CALCULATE YAW RATE */
-// void updateCompass() {
-//   uint8_t result = nodemod.readHoldingRegisters(0xDE, 1);
-  
-//   if (result == nodemod.ku8MBSuccess) {
-//     int16_t raw = nodemod.getResponseBuffer(0);
+// /* ===== AUTO SCAN BAUDRATE ===== */
+// static void AutoScanSensor(void) {
+//   int i, iRetry;
+//   for (i = 0; i < 2; i++) {
+//     HWT_SERIAL.begin(c_uiBaud[i]);
+//     HWT_SERIAL.flush();
+//     iRetry = 2;
+//     s_cDataUpdate = 0;
     
-//     yaw_previous = yaw_current;
-    
-//     yaw_current = raw / 10.0f;  // 0.1° per LSB
-//     yaw_current = -yaw_current; // Balik arah kalau perlu
-    
-//     // Normalize 0-360
-//     if (yaw_current < 0) yaw_current += 360.0f;
-//     if (yaw_current >= 360.0) yaw_current -= 360.0f;
-    
-//     // Calculate yaw rate (deg/s)
-//     unsigned long now = millis();
-//     float dt = (now - last_compass_time) / 1000.0; // detik
-    
-//     if (dt > 0.001 && last_compass_time > 0) { // Avoid first run
-//       float delta_yaw = angleDifference(yaw_current, yaw_previous);
-//       yaw_rate = delta_yaw / dt;
-      
-//       // Filter outlier (jika lompatan terlalu besar, ignore)
-//       if (abs(yaw_rate) > 500.0) {
-//         yaw_rate = measured_velocity; // Keep previous value
-//       } else {
-//         // Low-pass filter
-//         const float alpha = 0.3;
-//         measured_velocity = alpha * yaw_rate + (1 - alpha) * measured_velocity;
+//     while (iRetry--) {
+//       WitReadReg(AX, 3);
+//       delay(100);
+//       while (HWT_SERIAL.available()) {
+//         WitSerialDataIn(HWT_SERIAL.read());
+//       }
+//       if (s_cDataUpdate != 0) {
+//         Serial.print("HWT950TTL Found at: ");
+//         Serial.println(c_uiBaud[i]);
+//         return;
 //       }
 //     }
-    
-//     last_compass_time = now;
 //   }
+//   Serial.println("HWT950TTL NOT FOUND!");
 // }
 
-// /* PID */
+// /* PID (TUNINGAN TIDAK DIUBAH) */
 // struct PIDOutput {
 //   float p;
 //   float i;
 //   float d;
 //   float total;
 // };
-// float err = 0.0;
+
 // PIDOutput pid_update(float sp, float pv, int pwm_out)
 // {
-//   err = sp - pv;
+//   float err = sp - pv;
   
-//   // Deadband
-//   // if (abs(err) < 3.0) {
-//   //   err = 0.0;
-//   // }
+//   // Deadband (TIDAK DIUBAH)
+//   if (abs(err) < 3.0) {
+//     err = 0.0;
+//   }
 
 //   if (pwm_out > PWM_MIN && pwm_out < PWM_MAX) {
 //     integral += err * LOOP_DT;
@@ -133,7 +113,7 @@
 //   return output;
 // }
 
-// /* THRUSTER */
+// /* THRUSTER (TIDAK DIUBAH) */
 // void applyYaw(int pwm) {
 //   thruster[0].writeMicroseconds(pwm);
 //   thruster[2].writeMicroseconds(pwm);
@@ -142,7 +122,7 @@
 //   for (int i = 4; i < 8; i++) thruster[i].writeMicroseconds(PWM_NEUTRAL);
 // }
 
-// /* SERIAL */
+// /* SERIAL (TIDAK DIUBAH) */
 // void parseSerial()
 // {
 //   if (!Serial.available()) return;
@@ -192,18 +172,18 @@
 // void setup()
 // {
 //   Serial.begin(115200);
-//   Serial7.begin(9600, SERIAL_8N1);
 //   delay(1000);
 
-//   Serial.println("=== PID Velocity (Yaw Rate from Compass) ===");
+//   Serial.println("=== PID Velocity (Yaw Rate from GyroZ HWT950TTL) ===");
 
-//   // Init RS485
-//   pinMode(DE_RE, OUTPUT);
-//   digitalWrite(DE_RE, LOW);
+//   // Init WitMotion SDK for HWT950TTL
+//   WitInit(WIT_PROTOCOL_NORMAL, 0x50);
+//   WitSerialWriteRegister(SensorUartSend);
+//   WitRegisterCallBack(SensorDataUpdata);
+//   WitDelayMsRegister(Delayms);
   
-//   nodemod.begin(0x00, Serial7);
-//   nodemod.preTransmission(preTransmission);
-//   nodemod.postTransmission(postTransmission);
+//   Serial.println("Scanning HWT950TTL...");
+//   AutoScanSensor();
 
 //   // Init thrusters
 //   for (int i = 0; i < NUM_THRUSTERS; i++) {
@@ -211,25 +191,27 @@
 //     thruster[i].writeMicroseconds(PWM_NEUTRAL);
 //   }
 
-//   // Test compass
-//   Serial.println("Testing compass...");
+//   // Test gyro reading
+//   Serial.println("Testing GyroZ...");
 //   delay(1000);
   
 //   for (int i = 0; i < 5; i++) {
-//     uint8_t result = nodemod.readHoldingRegisters(0xDE, 1);
-//     if (result == nodemod.ku8MBSuccess) {
-//       int16_t raw = nodemod.getResponseBuffer(0);
-//       float test_yaw = raw / 10.0f;
-//       Serial.print("Compass yaw: ");
-//       Serial.println(test_yaw);
+//     while (HWT_SERIAL.available()) {
+//       WitSerialDataIn(HWT_SERIAL.read());
+//     }
+//     if (s_cDataUpdate) {
+//       float testGZ = (float)sReg[GZ] / 32768.0f * 2000.0f;
+//       Serial.print("GyroZ: ");
+//       Serial.print(testGZ, 2);
+//       Serial.println(" deg/s");
+//       s_cDataUpdate = 0;
 //     } else {
-//       Serial.println("Compass read FAILED!");
+//       Serial.println("Waiting for gyro data...");
 //     }
 //     delay(200);
 //   }
 
 //   last_time = millis();
-//   last_compass_time = millis();
 //   last_print_time = millis();
   
 //   Serial.println("\nReady!");
@@ -241,20 +223,33 @@
 // {
 //   parseSerial();
 
-//   // Update compass & yaw rate
-//   unsigned long now = millis();
-//   if ((now - last_compass_time) >= COMPASS_INTERVAL) {
-//     updateCompass();
+//   // Terus baca data serial dari HWT950TTL ke SDK
+//   while (HWT_SERIAL.available()) {
+//     WitSerialDataIn(HWT_SERIAL.read());
 //   }
 
-//   // PID control loop
+//   // Jika ada data gyro baru dari SDK
+//   if (s_cDataUpdate) {
+//     // Ambil GyroZ langsung dari register SDK
+//     // Rumus: Raw / 32768 * 2000 = deg/s
+//     gyroZ = (float)sReg[GZ] / 32768.0f * 2000.0f;
+    
+//     // Langsung pakai sebagai measured_velocity (yaw rate)
+//     // Tidak perlu low-pass filter karena IMU sudah internal filter
+//     measured_velocity = gyroZ;
+    
+//     s_cDataUpdate = 0;
+//   }
+
+//   // PID control loop (TIDAK DIUBAH)
+//   unsigned long now = millis();
 //   if ((now - last_time) >= (LOOP_DT * 1000)) {
 //     last_time = now;
 
 //     PIDOutput pid = pid_update(setpoint, measured_velocity, PWM_NEUTRAL);
-//     float control = pid.total; //-3.0, 3.0
+//     float control = pid.total;
 
-//     int pwm = PWM_NEUTRAL + control; // control * 20
+//     int pwm = PWM_NEUTRAL + control;
 //     pwm = constrain(pwm, PWM_MIN, PWM_MAX);
 
 //     applyYaw(pwm);
@@ -263,10 +258,9 @@
 //     if ((now - last_print_time) >= PRINT_INTERVAL) {
 //       last_print_time = now;
       
-//       Serial.print("Yaw: "); Serial.print(yaw_current, 1);
+//       Serial.print("GyroZ: "); Serial.print(gyroZ, 2);
 //       Serial.print(" | Rate: "); Serial.print(measured_velocity, 2);
 //       Serial.print(" | SP: "); Serial.print(setpoint, 2);
-//       Serial.print(" | Err: "); Serial.print(err, 2);
 //       Serial.print(" | P: "); Serial.print(pid.p, 3);
 //       Serial.print(" | I: "); Serial.print(pid.i, 4);
 //       Serial.print(" | D: "); Serial.print(pid.d, 4);
